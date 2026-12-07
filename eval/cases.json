@@ -1,0 +1,17 @@
+[
+  {"text": "Hi, this is Priya Nair, please pause my SIP for two months", "channel": "whatsapp", "sender": "Priya Nair", "expected_client_id": 6, "expected_intent": "sip_change"},
+  {"text": "I want to redeem my mutual fund investment", "channel": "whatsapp", "sender": "Amit Patel", "expected_client_id": 3, "expected_intent": "redemption_request"},
+  {"text": "Please send me my account statement", "channel": "email", "sender": "Suresh Reddy", "expected_client_id": 5, "expected_intent": "statement_request"},
+  {"text": "I need to update my KYC details", "channel": "whatsapp", "sender": "Neha Desai", "expected_client_id": 4, "expected_intent": "kyc_update"},
+  {"text": "I am unhappy with the service I received", "channel": "email", "sender": "Vikram Singh", "expected_client_id": 7, "expected_intent": "complaint"},
+  {"text": "I want to start a new SIP", "channel": "whatsapp", "sender": "Rajesh Kumar", "expected_client_id": 11, "expected_intent": "new_lead"},
+  {"text": "What are your office hours?", "channel": "whatsapp", "sender": "Meera Iyer", "expected_client_id": 10, "expected_intent": "general_query"},
+  {"text": "Rahul here, send my statement", "channel": "whatsapp", "sender": "Rahul", "expected_client_id": null, "expected_intent": "needs_clarification"},
+  {"text": "Hi it is Rahul, please pause my SIP", "channel": "whatsapp", "sender": "Rahul", "expected_client_id": null, "expected_intent": "needs_clarification"},
+  {"text": "Hello, can you help me with something?", "channel": "email", "sender": "Stranger", "expected_client_id": null, "expected_intent": "needs_clarification"},
+  {"text": "Please pause the SIP for Karan Joshi", "channel": "whatsapp", "sender": "Assistant", "expected_client_id": 9, "expected_intent": "sip_change"},
+  {"text": "I need my latest statement", "channel": "email", "sender": "Ananya Rao", "expected_client_id": 8, "expected_intent": "statement_request"},
+  {"text": "My SIP has failed again", "channel": "whatsapp", "sender": "Neha Desai", "expected_client_id": 4, "expected_intent": "complaint"},
+  {"text": "I want to invest more money", "channel": "whatsapp", "sender": "Pooja Shah", "expected_client_id": 12, "expected_intent": "sip_change"},
+  {"text": "My KYC documents are pending", "channel": "email", "sender": "Karan Joshi", "expected_client_id": 9, "expected_intent": "kyc_update"}
+]

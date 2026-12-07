@@ -1,0 +1,86 @@
+from app import db
+from datetime import datetime, timedelta
+
+NOW = datetime.utcnow()
+
+
+def _parse(value):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value[:10], "%Y-%m-%d")
+    except (ValueError, TypeError):
+        return None
+
+
+def score_client(client_id):
+    profile = db.get_client(client_id)
+    if not profile:
+        return None
+    summary = db.get_client_summary(client_id)
+    score = 0
+    reasons = []
+
+    holdings_value = sum(h["current_value"] for h in summary["holdings"])
+
+    for sip in summary["sips"]:
+        if sip["status"] == "stopped":
+            score += 3
+            reasons.append(f"SIP '{sip['fund_name']}' stopped")
+            break
+    for sip in summary["sips"]:
+        if sip["failed_count"] >= 2:
+            score += 3
+            reasons.append(f"SIP '{sip['fund_name']}' has {sip['failed_count']} failures")
+            break
+
+    ninety_days_ago = NOW - timedelta(days=90)
+    recent_redemptions = [
+        t for t in summary["transactions"]
+        if t["type"] == "redemption" and _parse(t["date"]) and _parse(t["date"]) >= ninety_days_ago
+    ]
+    redemption_total = sum(t["amount"] for t in recent_redemptions)
+    if holdings_value > 0 and redemption_total > 0.30 * holdings_value:
+        score += 3
+        reasons.append(f"Redemptions {redemption_total:.0f} exceed 30% of holdings {holdings_value:.0f} in last 90 days")
+
+    sixty_days_ago = NOW - timedelta(days=60)
+    recent_interactions = [
+        i for i in summary["interactions"]
+        if _parse(i["created_at"]) and _parse(i["created_at"]) >= sixty_days_ago
+    ]
+    if not recent_interactions:
+        score += 2
+        reasons.append("No interaction in last 60 days")
+
+    thirty_days_ago = NOW - timedelta(days=30)
+    recent_complaints = [
+        m for m in db.get_messages()
+        if m["client_id"] == client_id
+        and m["intent"] == "complaint"
+        and m["created_at"]
+        and _parse(m["created_at"]) and _parse(m["created_at"]) >= thirty_days_ago
+    ]
+    if recent_complaints:
+        score += 2
+        reasons.append("Complaint in last 30 days")
+
+    if score <= 1:
+        label = "low"
+    elif score <= 4:
+        label = "medium"
+    else:
+        label = "high"
+
+    return {"score": score, "label": label, "reasons": reasons}
+
+
+def score_all():
+    clients = db.get_clients()
+    results = []
+    for c in clients:
+        r = score_client(c["id"])
+        if r:
+            results.append({**c, **r})
+    results.sort(key=lambda x: x["score"], reverse=True)
+    return results

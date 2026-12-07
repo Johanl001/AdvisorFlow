@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AdvisorFlow</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f5f7fa; color: #1a1a1a; }
+  header { background: #0f3d5c; color: #fff; padding: 16px 24px; font-size: 1.25rem; font-weight: 600; }
+  header span { font-weight: 400; font-size: 0.85rem; opacity: 0.9; }
+  .tabs { display: flex; border-bottom: 1px solid #cbd5e0; background: #fff; }
+  .tab { padding: 14px 24px; cursor: pointer; border-bottom: 3px solid transparent; font-weight: 600; color: #64748b; }
+  .tab.active { color: #0f3d5c; border-bottom-color: #0f3d5c; }
+  .tab:hover { background: #f1f5f9; }
+  .panel { display: none; padding: 24px; max-width: 1100px; margin: 0 auto; }
+  .panel.active { display: block; }
+  h2 { font-size: 1.1rem; margin: 0 0 12px 0; color: #0f3d5c; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  card, .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  label { display: block; font-size: 0.85rem; font-weight: 600; color: #475569; margin-bottom: 6px; }
+  input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e0; border-radius: 6px; font-size: 0.95rem; margin-bottom: 12px; }
+  textarea { resize: vertical; min-height: 100px; }
+  button { background: #0f3d5c; color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+  button.secondary { background: #e2e8f0; color: #334155; margin-left: 8px; }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  button.danger { background: #b91c1c; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .row > * { flex: 1; min-width: 140px; }
+  .sample-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .sample-buttons button { background: #f1f5f9; color: #334155; padding: 6px 12px; font-size: 0.85rem; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 10px; border-bottom: 1px solid #e2e8f0; }
+  th { background: #f8fafc; font-weight: 600; color: #475569; }
+  tr:hover { background: #f8fafc; cursor: pointer; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; font-weight: 700; }
+  .badge.high { background: #fee2e2; color: #991b1b; }
+  .badge.medium { background: #fef3c7; color: #92400e; }
+  .badge.low { background: #d1fae5; color: #065f46; }
+  .badge.processed { background: #dbeafe; color: #1e40af; }
+  .badge.new { background: #e2e8f0; color: #475569; }
+  .badge.approved { background: #d1fae5; color: #065f46; }
+  .badge.needs_clarification { background: #fef3c7; color: #92400e; }
+  .hidden { display: none; }
+  .muted { color: #64748b; font-size: 0.85rem; }
+  .result-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-top: 16px; }
+  .result-card h3 { margin: 0 0 10px 0; font-size: 1rem; color: #0f3d5c; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; font-size: 0.85rem; }
+  .kv b { color: #334155; }
+  .reasons { margin-top: 10px; }
+  .reasons li { font-size: 0.85rem; color: #334155; margin-bottom: 4px; }
+  .stat { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; text-align: center; }
+  .stat .big { font-size: 1.75rem; font-weight: 700; color: #0f3d5c; }
+  .stat .lbl { font-size: 0.8rem; color: #64748b; margin-top: 4px; }
+  .formula { margin-top: 14px; font-size: 0.85rem; color: #475569; background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px dashed #cbd5e0; }
+  #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #0f3d5c; color: #fff; padding: 10px 16px; border-radius: 6px; display: none; }
+  .client-detail { margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>AdvisorFlow <span>AI assistant for mutual fund distributors</span></header>
+
+<div class="tabs">
+  <div class="tab active" onclick="openTab('inbox', this)">Inbox</div>
+  <div class="tab" onclick="openTab('clients', this)">Clients</div>
+  <div class="tab" onclick="openTab('churn', this)">Churn risk</div>
+  <div class="tab" onclick="openTab('hours', this)">Hours saved</div>
+</div>
+
+<div class="panel active" id="panel-inbox">
+  <h2>Inbox</h2>
+  <div class="grid">
+    <div>
+      <div class="card">
+        <label>Channel</label>
+        <select id="ch"><option>whatsapp</option><option>email</option></select>
+        <label>Sender</label>
+        <input id="sender" placeholder="e.g. Priya Nair">
+        <label>Message</label>
+        <textarea id="text" placeholder="Type a client message..."></textarea>
+        <div class="sample-buttons">
+          <button onclick="fillSample('Hi, this is Priya Nair, please pause my SIP for two months','whatsapp','Priya Nair')">Pause SIP</button>
+          <button onclick="fillSample('Rahul here, send my statement','whatsapp','Rahul')">Ambiguous Rahul</button>
+          <button onclick="fillSample('which fund should I buy now?','whatsapp','Amit Patel')">Investment advice</button>
+          <button onclick="fillSample('I have not received my statement','email','Suresh Reddy')">Statement</button>
+        </div>
+        <button id="btnSend" onclick="sendMessage()">Submit to agent</button>
+        <button class="secondary" onclick="loadMessages()">Refresh list</button>
+      </div>
+    </div>
+    <div>
+      <div id="result" class="result-card hidden"></div>
+    </div>
+  </div>
+  <h2 style="margin-top:24px">Past messages</h2>
+  <div id="messageList"></div>
+</div>
+
+<div class="panel" id="panel-clients">
+  <h2>Clients</h2>
+  <table id="clientsTable">
+    <thead><tr><th>Name</th><th>City</th><th>Risk profile</th><th>Churn label</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div id="clientDetail" class="client-detail"></div>
+</div>
+
+<div class="panel" id="panel-churn">
+  <h2>Churn risk</h2>
+  <div id="churnList"></div>
+</div>
+
+<div class="panel" id="panel-hours">
+  <h2>Hours saved</h2>
+  <div id="statsGrid" class="grid"></div>
+  <div class="formula" id="formula"></div>
+  <div style="margin-top:18px">
+    <button class="danger" onclick="resetDemo()">Reset demo data</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const API = "";
+let approveStart = null;
+let pendingMessageId = null;
+
+function openTab(name, el) {
+  document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  document.getElementById("panel-" + name).classList.add("active");
+  if (el) el.classList.add("active");
+  if (name === "clients") loadClients();
+  if (name === "churn") loadChurn();
+  if (name === "hours") loadStats();
+}
+
+function fillSample(text, channel, sender) {
+  document.getElementById("text").value = text;
+  document.getElementById("channel").value = channel;
+  document.getElementById("sender").value = sender;
+}
+
+async function sendMessage() {
+  const ch = document.getElementById("ch").value;
+  const sender = document.getElementById("sender").value;
+  const text = document.getElementById("text").value;
+  if (!text) return alert("Enter a message");
+  const btn = document.getElementById("btnSend");
+  btn.disabled = true;
+  btn.textContent = "Processing...";
+  try {
+    const res = await fetch(API + "/api/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: ch, sender, text }),
+    });
+    const msg = await res.json();
+    showResult(msg);
+    approveStart = Date.now();
+    pendingMessageId = msg.id;
+    loadMessages();
+    showToast("Agent processed the message");
+  } catch (e) {
+    alert("Error: " + e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Submit to agent";
+  }
+}
+
+function showResult(msg) {
+  const el = document.getElementById("result");
+  el.classList.remove("hidden");
+  if (msg.status === "needs_clarification") {
+    el.innerHTML = `
+      <h3>Needs clarification</h3>
+      <div class="kv">
+        <div><b>Status</b> <span class="badge needs_clarification">${msg.status}</span></div>
+        <div><b>Sender</b> ${msg.sender || "&ndash;"}</div>
+      </div>
+      <p><b>Why:</b> ${msg.summary || "Could not identify the client."}</p>
+      <p class="muted">No interaction or task was created. Ask the advisor to clarify which client.</p>
+    `;
+    return;
+  }
+  const reviewSeconds = approveStart ? Math.round((Date.now() - approveStart) / 1000) : 0;
+  el.innerHTML = `
+    <h3>Draft reply</h3>
+    <div class="kv">
+      <div><b>Client id</b> ${msg.client_id || "&ndash;"}</div>
+      <div><b>Intent</b> <span class="badge processed">${msg.intent}</span></div>
+      <div><b>Urgency</b> ${msg.urgency}</div>
+      <div><b>Agent seconds</b> ${msg.agent_seconds}</div>
+    </div>
+    <p><b>Summary:</b> ${msg.summary}</p>
+    <label>Edit draft reply</label>
+    <textarea id="draftEdit">${msg.draft_reply || ""}</textarea>
+    <div class="row">
+      <button onclick="approveMessage(${reviewSeconds})">Approve</button>
+      <button class="secondary" onclick="document.getElementById('result').classList.add('hidden')">Dismiss</button>
+    </div>
+    <p class="muted">Nothing is sent until you click Approve.</p>
+  `;
+}
+
+async function approveMessage(reviewSeconds) {
+  const draft = document.getElementById("draftEdit").value;
+  await fetch(API + "/api/messages/" + pendingMessageId + "/approve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ review_seconds: reviewSeconds, draft_reply: draft }),
+  });
+  showToast("Approved &mdash; not sent");
+  loadMessages();
+  document.getElementById("result").classList.add("hidden");
+  loadStats();
+}
+
+async function loadMessages() {
+  const res = await fetch(API + "/api/messages");
+  const msgs = await res.json();
+  const tbody = document.getElementById("messageList");
+  tbody.innerHTML = "";
+  for (const m of msgs.slice(0, 20)) {
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = `
+      <div><b>${m.sender || "&ndash;"}</b> <span class="badge ${m.status || "new"}">${m.status || "new"}</span> ${m.intent || ""}</div>
+      <div class="muted">${(m.text || "").slice(0, 90)}${m.text.length > 90 ? "&hellip;" : ""}</div>
+      ${m.draft_reply ? `<div class="muted"><b>Draft:</b> ${m.draft_reply.slice(0, 100)}</div>` : ""}
+    `;
+    tbody.appendChild(div);
+  }
+}
+
+async function loadClients() {
+  const res = await fetch(API + "/api/clients");
+  const clients = await res.json();
+  const tbody = document.querySelector("#clientsTable tbody");
+  tbody.innerHTML = "";
+  for (const c of clients) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${c.name}</td><td>${c.city}</td><td>${c.risk_profile}</td>
+      <td><span class="badge ${c.label}">${c.label}</span></td>
+    `;
+    tr.onclick = () => showClientDetail(c.id);
+    tbody.appendChild(tr);
+  }
+}
+
+async function showClientDetail(clientId) {
+  const res = await fetch(API + "/api/clients/" + clientId);
+  const s = await res.json();
+  const el = document.getElementById("clientDetail");
+  el.innerHTML = `
+    <div class="card">
+      <h3>${s.profile.name}</h3>
+      <div class="kv">
+        <div><b>City</b> ${s.profile.city}</div>
+        <div><b>Risk</b> ${s.profile.risk_profile}</div>
+        <div><b>Joined</b> ${s.profile.joined_on}</div>
+      </div>
+      <h4>Holdings</h4>
+      <ul>${s.holdings.map(h => `<li>${h.fund_name}: ${Number(h.current_value).toLocaleString()}</li>`).join("")}</ul>
+      <h4>SIPs</h4>
+      <ul>${s.sips.map(sip => `<li>${sip.fund_name}: ${sip.amount} &mdash; ${sip.status} (failures: ${sip.failed_count})</li>`).join("")}</ul>
+      <h4>Last transactions</h4>
+      <ul>${s.transactions.map(t => `<li>${t.type} ${Number(t.amount).toLocaleString()} on ${t.date}</li>`).join("")}</ul>
+      <h4>Last interactions</h4>
+      <ul>${s.interactions.map(i => `<li>${i.channel}: ${i.summary} (${i.created_at.slice(0,10)})</li>`).join("")}</ul>
+    </div>
+  `;
+}
+
+async function loadChurn() {
+  const res = await fetch(API + "/api/churn");
+  const list = await res.json();
+  const el = document.getElementById("churnList");
+  el.innerHTML = list.map(c => `
+    <div class="card">
+      <div><b>${c.name}</b> <span class="badge ${c.label}">${c.label}</span> <b>Score ${c.score}</b></div>
+      <div class="muted">${c.city} &middot; ${c.risk_profile}</div>
+      ${c.reasons && c.reasons.length ? `<ul class="reasons">${c.reasons.map(r => `<li>${r}</li>`).join("")}</ul>` : "<p class=muted>No risk factors</p>"}
+    </div>
+  `).join("");
+}
+
+async function loadStats() {
+  const res = await fetch(API + "/api/stats");
+  const s = await res.json();
+  document.getElementById("statsGrid").innerHTML = `
+    <div class="stat"><div class="big">${s.messages_processed}</div><div class="lbl">Messages processed</div></div>
+    <div class="stat"><div class="big">${s.average_agent_seconds}s</div><div class="lbl">Avg agent seconds</div></div>
+    <div class="stat"><div class="big">${s.average_review_seconds}s</div><div class="lbl">Avg review seconds</div></div>
+    <div class="stat"><div class="big">${s.total_hours_saved}h</div><div class="lbl">Total hours saved</div></div>
+  `;
+  document.getElementById("formula").innerHTML = `
+    Hours saved per message = baseline minutes (${s.average_baseline_minutes}) &minus; (agent_seconds + review_seconds) / 60.
+    Totals are summed across approved messages. Replace baseline minutes in app/config.py with your own measured times.
+  `;
+}
+
+async function resetDemo() {
+  if (!confirm("Reset all demo data?")) return;
+  await fetch(API + "/api/reset", { method: "POST" });
+  loadMessages();
+  loadClients();
+  loadChurn();
+  loadStats();
+  showToast("Demo data reset");
+}
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  setTimeout(() => { t.style.display = "none"; }, 2000);
+}
+
+loadMessages();
+</script>
+</body>
+</html>
