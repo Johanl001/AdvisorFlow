@@ -2,7 +2,8 @@ import os
 import sqlite3
 from datetime import datetime
 
-DB_PATH = os.environ.get("ADVISORFLOW_DB", "advisorflow.db")
+def _db_path():
+    return os.environ.get("ADVISORFLOW_DB", "advisorflow.db")
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS clients (
@@ -76,7 +77,7 @@ SCHEMA = [
 
 
 def connect():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(_db_path())
     conn.row_factory = sqlite3.Row
     return conn
 
