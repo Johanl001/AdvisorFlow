@@ -4,7 +4,7 @@ import shutil
 import sys
 import tempfile
 
-from app import agent
+from app import agent, db, auth
 from app.config import OPENROUTER_API_KEY
 
 
@@ -21,12 +21,28 @@ def main():
     from app import db
     db.init_db()
 
+    # Create a demo account for the eval run.
+    import bcrypt
+    conn = db.connect()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO accounts (name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("Eval Account", "eval@demo.local", bcrypt.hashpw(b"password", bcrypt.gensalt()).decode(), "owner", "2026-12-07T00:00:00"),
+        )
+        eval_account_id = cur.lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+
     client_correct = 0
     intent_correct = 0
     failures = []
 
     for case in cases:
-        result = agent.run_agent(case.get("channel", "whatsapp"), case.get("sender", "Eval"), case["text"])
+        result = agent.run_agent(
+            eval_account_id, case.get("channel", "whatsapp"), case.get("sender", "Eval"), case["text"]
+        )
         client_ok = result["client_id"] == case["expected_client_id"]
         intent_ok = result["intent"] == case["expected_intent"]
         if client_ok:

@@ -133,7 +133,7 @@ TOOL_FUNCS = {
 }
 
 
-def run_agent(channel, sender, text):
+def run_agent(account_id, channel, sender, text):
     if not config.OPENROUTER_API_KEY:
         return {
             "status": "new",
@@ -177,6 +177,9 @@ def run_agent(channel, sender, text):
                     result = args
                     break
                 func = TOOL_FUNCS[name]
+                # Inject account_id server-side; the LLM never supplies it.
+                if name in ("find_client", "get_client_summary", "log_interaction", "create_task"):
+                    args = {"account_id": account_id, **args}
                 output = func(**args)
                 if name == "draft_reply":
                     last_draft = output.get("draft", "")

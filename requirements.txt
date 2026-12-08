@@ -1,3 +1,7 @@
 openai
 fastapi
 uvicorn
+bcrypt
+cryptography
+pytest
+httpx

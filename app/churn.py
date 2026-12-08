@@ -13,11 +13,11 @@ def _parse(value):
         return None
 
 
-def score_client(client_id):
-    profile = db.get_client(client_id)
+def score_client(account_id, client_id):
+    profile = db.get_client(account_id, client_id)
     if not profile:
         return None
-    summary = db.get_client_summary(client_id)
+    summary = db.get_client_summary(account_id, client_id)
     score = 0
     reasons = []
 
@@ -55,7 +55,7 @@ def score_client(client_id):
 
     thirty_days_ago = NOW - timedelta(days=30)
     recent_complaints = [
-        m for m in db.get_messages()
+        m for m in db.get_messages(account_id)
         if m["client_id"] == client_id
         and m["intent"] == "complaint"
         and m["created_at"]
@@ -75,11 +75,11 @@ def score_client(client_id):
     return {"score": score, "label": label, "reasons": reasons}
 
 
-def score_all():
-    clients = db.get_clients()
+def score_all(account_id):
+    clients = db.get_clients(account_id)
     results = []
     for c in clients:
-        r = score_client(c["id"])
+        r = score_client(account_id, c["id"])
         if r:
             results.append({**c, **r})
     results.sort(key=lambda x: x["score"], reverse=True)
