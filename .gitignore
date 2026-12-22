@@ -47,3 +47,13 @@ Thumbs.db
 advisorflow.db
 server.log
 .ruff_cache/
+
+# graphify analysis artifacts
+.graphify_*
+graphify-out/
+graphify_*.py
+productionize-project-SKILL.md
+
+# other scratch
+wacrm/
+tmpwheels/
