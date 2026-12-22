@@ -126,6 +126,31 @@ async def index(request: Request):
     return HTMLResponse(_INDEX_HTML)
 
 
+async def health(request: Request):
+    """Health check endpoint for deployment monitoring.
+
+    Verifies database connectivity and reports service status.
+    Used by load balancers and monitoring systems.
+    """
+    db_status = "ok"
+    try:
+        conn = db.connect()
+        conn.execute("SELECT 1")
+        conn.close()
+    except Exception:  # health endpoint reports degraded, never crashes  # noqa: BLE001
+        db_status = "error"
+
+    overall = "ok" if db_status == "ok" else "degraded"
+
+    return JSONResponse(
+        {
+            "status": overall,
+            "database": db_status,
+            "openrouter_configured": bool(os.environ.get("OPENROUTER_API_KEY")),
+        }
+    )
+
+
 async def login(request: Request):
     if request.method == "GET":
         return HTMLResponse(
@@ -450,6 +475,7 @@ def _find_or_create_client(account_id: int, phone: str) -> int:
 
 routes = [
     Route("/", index, methods=["GET"]),
+    Route("/health", health, methods=["GET"]),
     Route("/api/auth/login", login, methods=["GET", "POST"]),
     Route("/api/auth/logout", logout, methods=["POST"]),
     Route("/api/auth/register", register, methods=["POST"]),
