@@ -1,7 +1,8 @@
-from app import db
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
-NOW = datetime.utcnow()
+from app import repos
+
+NOW = datetime.now(UTC).replace(tzinfo=None)
 
 
 def _parse(value):
@@ -14,10 +15,10 @@ def _parse(value):
 
 
 def score_client(account_id, client_id):
-    profile = db.get_client(account_id, client_id)
+    profile = repos.clients.get_client(account_id, client_id)
     if not profile:
         return None
-    summary = db.get_client_summary(account_id, client_id)
+    summary = repos.clients.get_client_summary(account_id, client_id)
     score = 0
     reasons = []
 
@@ -55,7 +56,7 @@ def score_client(account_id, client_id):
 
     thirty_days_ago = NOW - timedelta(days=30)
     recent_complaints = [
-        m for m in db.get_messages(account_id)
+        m for m in repos.messages.get_messages(account_id)
         if m["client_id"] == client_id
         and m["intent"] == "complaint"
         and m["created_at"]
@@ -76,7 +77,7 @@ def score_client(account_id, client_id):
 
 
 def score_all(account_id):
-    clients = db.get_clients(account_id)
+    clients = repos.clients.get_clients(account_id)
     results = []
     for c in clients:
         r = score_client(account_id, c["id"])

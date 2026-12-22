@@ -1,16 +1,20 @@
-from datetime import datetime
-
 import hashlib
 import hmac
 import os
 import time
+from datetime import UTC, datetime
 from functools import wraps
 
 import bcrypt
 
-from app import db
+from app import db, repos
 
-SESSION_SECRET = os.environ.get("SESSION_SECRET", "dev-secret-change-me")
+SESSION_SECRET = os.environ.get("SESSION_SECRET")
+if not SESSION_SECRET or SESSION_SECRET == "dev-secret-change-me":
+    raise RuntimeError(
+        "SESSION_SECRET must be set to a strong, non-default value "
+        "(see .env.example)"
+    )
 SESSION_TTL_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 ROLES = ("owner", "admin", "agent", "viewer")
@@ -57,48 +61,28 @@ def parse_session_token(token: str) -> int | None:
 
 
 def authenticate_account(email: str, password: str):
-    conn = db.connect()
-    try:
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT id, name, email, password_hash, role FROM accounts WHERE email = ?",
-            (email.lower(),),
-        ).fetchone()
-        if not row:
-            return None
-        if not _verify_password(password, row["password_hash"]):
-            return None
-        return dict(row)
-    finally:
-        conn.close()
+    row = repos.accounts.get_account_by_email(email.lower())
+    if not row:
+        return None
+    if not _verify_password(password, row["password_hash"]):
+        return None
+    return row
 
 
 def create_account(name: str, email: str, password: str, role: str = "owner"):
     if role not in ROLES:
         raise ValueError(f"Invalid role: {role}")
-    conn = db.connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO accounts (name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
-            (name, email.lower(), _hash_password(password), role, datetime.utcnow().isoformat()),
-        )
-        conn.commit()
-        return cur.lastrowid
-    finally:
-        conn.close()
+    return repos.accounts.create_account(
+        name,
+        email.lower(),
+        _hash_password(password),
+        role,
+        datetime.now(UTC).replace(tzinfo=None).isoformat(),
+    )
 
 
 def get_account(account_id: int):
-    conn = db.connect()
-    try:
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT id, name, email, role FROM accounts WHERE id = ?", (account_id,)
-        ).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
+    return repos.accounts.get_account(account_id)
 
 
 def require_role(*allowed_roles):

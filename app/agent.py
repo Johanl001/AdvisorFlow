@@ -1,9 +1,10 @@
 import json
 import time
 
+import httpx
 from openai import OpenAI
 
-from app import config, tools
+from app import config, repos, tools
 
 TODAY = "2026-12-07"
 
@@ -146,7 +147,11 @@ def run_agent(account_id, channel, sender, text):
             "clarification": "Missing API key",
         }
 
-    client = OpenAI(base_url=config.OPENROUTER_BASE_URL, api_key=config.OPENROUTER_API_KEY)
+    client = OpenAI(
+        base_url=config.OPENROUTER_BASE_URL,
+        api_key=config.OPENROUTER_API_KEY,
+        timeout=httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=30.0),
+    )
     start = time.time()
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -193,7 +198,7 @@ def run_agent(account_id, channel, sender, text):
                 )
             if result is not None:
                 break
-    except Exception as exc:  # keep the server alive; UI shows the error
+    except Exception as exc:  # keep the server alive; UI shows the error  # noqa: BLE001
         return {
             "status": "new",
             "intent": None,
@@ -206,6 +211,25 @@ def run_agent(account_id, channel, sender, text):
         }
 
     agent_seconds = round(time.time() - start, 2)
+
+    status = (
+        "processed"
+        if result and result["intent"] != "needs_clarification"
+        else "needs_clarification"
+    )
+    repos.audit.write_audit(
+        account_id,
+        f"account:{account_id}",
+        "agent_finish",
+        "message",
+        result.get("client_id") if result else None,
+        {
+            "intent": result["intent"] if result else "needs_clarification",
+            "urgency": result["urgency"] if result else "low",
+            "status": status,
+            "agent_seconds": agent_seconds,
+        },
+    )
 
     if result is None:
         return {
@@ -220,7 +244,7 @@ def run_agent(account_id, channel, sender, text):
         }
 
     return {
-        "status": "processed" if result["intent"] != "needs_clarification" else "needs_clarification",
+        "status": status,
         "intent": result["intent"],
         "urgency": result["urgency"],
         "client_id": result.get("client_id"),

@@ -1,16 +1,18 @@
-import bcrypt
-import hashlib
 import os
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 
+import bcrypt
 from starlette.responses import JSONResponse
+
 
 def _db_path():
     return os.environ.get("ADVISORFLOW_DB", "advisorflow.db")
 
+
 def json_error(message: str, status: int = 400):
     return JSONResponse({"error": message}, status_code=status)
+
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS accounts (
@@ -111,12 +113,25 @@ SCHEMA = [
         FOREIGN KEY (account_id) REFERENCES accounts(id),
         FOREIGN KEY (client_id) REFERENCES clients(id)
     )""",
+    """CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id INTEGER,
+        details_json TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES accounts(id)
+    )""",
 ]
 
 
 def connect():
-    conn = sqlite3.connect(_db_path())
+    conn = sqlite3.connect(_db_path(), timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
 
@@ -137,7 +152,7 @@ def reset_db():
     conn = connect()
     try:
         cur = conn.cursor()
-        for table in ("messages", "tasks", "interactions", "transactions", "sips", "holdings", "clients", "api_keys", "accounts"):
+        for table in ("messages", "tasks", "interactions", "transactions", "sips", "holdings", "clients", "api_keys", "audit_logs", "accounts"):
             cur.execute(f"DROP TABLE IF EXISTS {table}")
         for stmt in SCHEMA:
             cur.execute(stmt)
@@ -148,7 +163,7 @@ def reset_db():
 
 
 def _seed(cur):
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(UTC).replace(tzinfo=None).isoformat()
     cur.execute(
         "INSERT INTO accounts (name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
         (
@@ -281,296 +296,3 @@ def _seed(cur):
             "INSERT INTO tasks (account_id,client_id,title,due_date,priority,status,created_at) VALUES (?,?,?,?,?,?,?)",
             tk,
         )
-
-
-def find_clients(account_id, query):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        like = f"%{query}%"
-        rows = cur.execute(
-            "SELECT id, name, email, phone, city FROM clients "
-            "WHERE account_id = ? AND (lower(name) LIKE lower(?) OR lower(email) LIKE lower(?) OR phone LIKE ?) "
-            "ORDER BY name LIMIT 5",
-            (account_id, like, like, like),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def get_client(account_id, client_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT * FROM clients WHERE id = ? AND account_id = ?", (client_id, account_id)
-        ).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
-def get_client_summary(account_id, client_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        profile = dict(
-            cur.execute(
-                "SELECT * FROM clients WHERE id = ? AND account_id = ?", (client_id, account_id)
-            ).fetchone()
-        )
-        holdings = [
-            dict(r)
-            for r in cur.execute(
-                "SELECT fund_name, current_value FROM holdings WHERE client_id = ? AND account_id = ?",
-                (client_id, account_id),
-            ).fetchall()
-        ]
-        sips = [
-            dict(r)
-            for r in cur.execute(
-                "SELECT fund_name, amount, status, failed_count FROM sips WHERE client_id = ? AND account_id = ?",
-                (client_id, account_id),
-            ).fetchall()
-        ]
-        transactions = [
-            dict(r)
-            for r in cur.execute(
-                "SELECT type, amount, date FROM transactions WHERE client_id = ? AND account_id = ? ORDER BY date DESC LIMIT 5",
-                (client_id, account_id),
-            ).fetchall()
-        ]
-        interactions = [
-            dict(r)
-            for r in cur.execute(
-                "SELECT channel, summary, created_at FROM interactions WHERE client_id = ? AND account_id = ? ORDER BY created_at DESC LIMIT 3",
-                (client_id, account_id),
-            ).fetchall()
-        ]
-        return {
-            "profile": profile,
-            "holdings": holdings,
-            "sips": sips,
-            "transactions": transactions,
-            "interactions": interactions,
-        }
-    finally:
-        conn.close()
-
-
-def log_interaction(account_id, client_id, channel, summary):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO interactions (account_id, client_id, channel, summary, created_at) VALUES (?,?,?,?,?)",
-            (account_id, client_id, channel, summary, datetime.utcnow().isoformat()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def create_task(account_id, client_id, title, due_date, priority):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO tasks (account_id, client_id, title, due_date, priority, status, created_at) VALUES (?,?,?,?,?,?,?)",
-            (account_id, client_id, title, due_date, priority, "open", datetime.utcnow().isoformat()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def create_message(account_id, channel, sender, text, status, intent, urgency, client_id, summary, draft_reply, agent_seconds):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO messages (account_id, channel, sender, text, status, intent, urgency, client_id, summary, draft_reply, agent_seconds, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (account_id, channel, sender, text, status, intent, urgency, client_id, summary, draft_reply, agent_seconds, datetime.utcnow().isoformat()),
-        )
-        conn.commit()
-        return cur.lastrowid
-    finally:
-        conn.close()
-
-
-def get_messages(account_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        rows = cur.execute(
-            "SELECT * FROM messages WHERE account_id = ? ORDER BY created_at DESC",
-            (account_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def get_message(account_id, message_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT * FROM messages WHERE id = ? AND account_id = ?", (message_id, account_id)
-        ).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
-def approve_message(account_id, message_id, review_seconds, draft_reply):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "UPDATE messages SET status = 'approved', review_seconds = ?, draft_reply = ? WHERE id = ? AND account_id = ?",
-            (review_seconds, draft_reply, message_id, account_id),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def set_message_result(account_id, message_id, intent, urgency, client_id, summary, draft_reply, agent_seconds, status):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "UPDATE messages SET intent = ?, urgency = ?, client_id = ?, summary = ?, draft_reply = ?, agent_seconds = ?, status = ? WHERE id = ? AND account_id = ?",
-            (intent, urgency, client_id, summary, draft_reply, agent_seconds, status, message_id, account_id),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def get_clients(account_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        rows = cur.execute(
-            "SELECT id, name, email, phone, city, risk_profile FROM clients WHERE account_id = ? ORDER BY name",
-            (account_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def get_open_tasks(account_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        rows = cur.execute(
-            "SELECT id, client_id, title, due_date, priority, status, created_at FROM tasks "
-            "WHERE account_id = ? AND status = 'open' ORDER BY due_date ASC",
-            (account_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def get_stats(account_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        processed = cur.execute(
-            "SELECT COUNT(*) FROM messages WHERE account_id = ? AND status IN ('processed', 'approved')",
-            (account_id,),
-        ).fetchone()[0]
-        avg_agent = cur.execute(
-            "SELECT AVG(agent_seconds) FROM messages WHERE account_id = ? AND agent_seconds IS NOT NULL",
-            (account_id,),
-        ).fetchone()[0] or 0
-        avg_review = cur.execute(
-            "SELECT AVG(review_seconds) FROM messages WHERE account_id = ? AND review_seconds IS NOT NULL",
-            (account_id,),
-        ).fetchone()[0] or 0
-        baseline = 13  # find_client + log_interaction + create_task + draft_reply
-        total_hours_saved = cur.execute(
-            "SELECT agent_seconds, review_seconds FROM messages WHERE account_id = ? AND status IN ('processed','approved')",
-            (account_id,),
-        ).fetchall()
-        hours_saved = sum(
-            (baseline - (row[0] + row[1]) / 60) / 60 for row in total_hours_saved
-        )
-        return {
-            "messages_processed": processed,
-            "average_agent_seconds": round(avg_agent, 1),
-            "average_review_seconds": round(avg_review, 1),
-            "average_baseline_minutes": baseline,
-            "total_hours_saved": round(hours_saved, 2),
-        }
-    finally:
-        conn.close()
-
-
-def create_api_key(account_id, scopes=""):
-    import secrets
-
-    key = secrets.token_urlsafe(32)
-    key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO api_keys (account_id, key_hash, scopes, created_at) VALUES (?, ?, ?, ?)",
-            (account_id, key_hash, scopes, datetime.utcnow().isoformat()),
-        )
-        conn.commit()
-        return key
-    finally:
-        conn.close()
-
-
-def verify_api_key(key):
-    key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT account_id FROM api_keys WHERE key_hash = ?", (key_hash,)
-        ).fetchone()
-        if not row:
-            return None
-        cur.execute(
-            "UPDATE api_keys SET last_used = ? WHERE key_hash = ?",
-            (datetime.utcnow().isoformat(), key_hash),
-        )
-        conn.commit()
-        return row["account_id"]
-    finally:
-        conn.close()
-
-
-def get_api_keys(account_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        rows = cur.execute(
-            "SELECT id, scopes, created_at, last_used FROM api_keys WHERE account_id = ? ORDER BY created_at DESC",
-            (account_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def delete_api_key(account_id, key_id):
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "DELETE FROM api_keys WHERE id = ? AND account_id = ?", (key_id, account_id)
-        )
-        conn.commit()
-    finally:
-        conn.close()

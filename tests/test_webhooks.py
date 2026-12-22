@@ -86,10 +86,10 @@ def test_whatsapp_ingestion(monkeypatch):
     )
     assert resp.status_code == 200, resp.text
 
-    from app import db
+    from app import repos
 
     account_id = 1  # demo account is first
-    messages = db.get_messages(account_id)
+    messages = repos.messages.get_messages(account_id)
     whatsapp_msgs = [
         m for m in messages if m["channel"] == "whatsapp" and m["sender"] == "+91 98765 01234"
     ]
@@ -106,7 +106,7 @@ def test_whatsapp_ingestion(monkeypatch):
     )
     msgs = [
         m
-        for m in db.get_messages(account_id)
+        for m in repos.messages.get_messages(account_id)
         if m["channel"] == "whatsapp" and m["sender"] == "+91 98765 01234"
     ]
     assert len(msgs) == 2

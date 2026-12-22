@@ -1,20 +1,25 @@
-from datetime import datetime
-
 import hashlib
 import hmac
 import json
 import os
+import secrets
+import sqlite3
+from datetime import UTC, datetime
 
+from pydantic import BaseModel, Field, ValidationError
 from starlette.applications import Starlette
-from starlette.routing import Route, Mount
-from starlette.staticfiles import StaticFiles
-from starlette.requests import Request
-from starlette.responses import JSONResponse, HTMLResponse, RedirectResponse, PlainTextResponse
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from pydantic import BaseModel, Field, ValidationError
+from starlette.requests import Request
+from starlette.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+)
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
-from app import db, agent, churn, auth, tools, rate_limit
+from app import agent, auth, churn, db, rate_limit, repos
 
 
 def _validate(body: dict, model: type[BaseModel]):
@@ -77,6 +82,35 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class CSRFMiddleware(BaseHTTPMiddleware):
+    """Double-submit CSRF protection for session-authenticated mutations.
+
+    Exempts stateless API-key calls (Authorization: Bearer) and WhatsApp
+    webhooks (HMAC-signature verified). Safe methods (GET/HEAD/OPTIONS) are
+    never checked.
+    """
+
+    SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}  # noqa: RUF012  # read-only class constant
+    EXEMPT_PATHS = ("/api/auth/login", "/api/auth/register", "/webhooks/whatsapp")
+
+    async def dispatch(self, request, call_next):
+        if (
+            request.method not in self.SAFE_METHODS
+            and request.url.path.startswith("/api/")
+            and not request.url.path.startswith(self.EXEMPT_PATHS)
+        ):
+            auth_header = request.headers.get("authorization", "")
+            if auth_header.startswith("Bearer "):
+                return await call_next(request)
+            session_cookie = request.cookies.get("session")
+            if session_cookie:
+                csrf_cookie = request.cookies.get("csrf_token")
+                csrf_header = request.headers.get("x-csrf-token", "")
+                if not csrf_cookie or not csrf_header or csrf_cookie != csrf_header:
+                    return db.json_error("CSRF token missing or invalid", 403)
+        return await call_next(request)
+
+
 def require_auth(request: Request):
     account_id = auth.get_current_account_id(request)
     if account_id is None:
@@ -84,9 +118,12 @@ def require_auth(request: Request):
     return account_id
 
 
+with open("static/index.html", encoding="utf-8") as _f:
+    _INDEX_HTML = _f.read()
+
+
 async def index(request: Request):
-    with open("static/index.html", encoding="utf-8") as f:
-        return HTMLResponse(f.read())
+    return HTMLResponse(_INDEX_HTML)
 
 
 async def login(request: Request):
@@ -106,14 +143,32 @@ async def login(request: Request):
     if not account:
         return db.json_error("Invalid credentials", 401)
     token = auth.create_session_token(account["id"])
+    csrf_token = secrets.token_urlsafe(32)
     resp = JSONResponse({"ok": True, "account": account})
-    resp.set_cookie("session", token, httponly=True, samesite="lax", max_age=auth.SESSION_TTL_SECONDS)
+    secure = os.environ.get("APP_ENV", "development") == "production"
+    resp.set_cookie(
+        "session",
+        token,
+        httponly=True,
+        samesite="lax",
+        max_age=auth.SESSION_TTL_SECONDS,
+        secure=secure,
+    )
+    resp.set_cookie(
+        "csrf_token",
+        csrf_token,
+        httponly=False,
+        samesite="lax",
+        secure=secure,
+        path="/",
+    )
     return resp
 
 
 async def logout(request: Request):
     resp = JSONResponse({"ok": True})
     resp.delete_cookie("session")
+    resp.delete_cookie("csrf_token")
     return resp
 
 
@@ -124,8 +179,10 @@ async def register(request: Request):
         return err
     try:
         account_id = auth.create_account(data.name, data.email, data.password, role="owner")
-    except Exception as exc:
+    except ValueError as exc:
         return db.json_error(str(exc), 400)
+    except sqlite3.IntegrityError:
+        return db.json_error("Account already exists", 400)
     return JSONResponse({"ok": True, "account_id": account_id}, status_code=201)
 
 
@@ -137,11 +194,11 @@ async def post_message(request: Request):
     data, err = _validate(body, MessageBody)
     if err:
         return err
-    msg_id = db.create_message(
+    msg_id = repos.messages.create_message(
         account_id, data.channel, data.sender, data.text, "new", None, None, None, None, None, 0
     )
     result = agent.run_agent(account_id, data.channel, data.sender, data.text)
-    db.set_message_result(
+    repos.messages.set_message_result(
         account_id,
         msg_id,
         result["intent"],
@@ -152,7 +209,20 @@ async def post_message(request: Request):
         result["agent_seconds"],
         result["status"],
     )
-    return JSONResponse(db.get_message(account_id, msg_id))
+    repos.audit.write_audit(
+        account_id,
+        f"account:{account_id}",
+        "message_created",
+        "message",
+        msg_id,
+        {
+            "channel": data.channel,
+            "sender": data.sender,
+            "intent": result["intent"],
+            "status": result["status"],
+        },
+    )
+    return JSONResponse(repos.messages.get_message(account_id, msg_id))
 
 
 async def messages(request: Request):
@@ -165,16 +235,7 @@ async def messages(request: Request):
 
 
 async def list_messages(request: Request, account_id):
-    conn = db.connect()
-    try:
-        cur = conn.cursor()
-        rows = cur.execute(
-            "SELECT * FROM messages WHERE account_id = ? ORDER BY created_at DESC",
-            (account_id,),
-        ).fetchall()
-        return JSONResponse([dict(r) for r in rows])
-    finally:
-        conn.close()
+    return JSONResponse(repos.messages.get_messages(account_id))
 
 
 async def approve_message_route(request: Request):
@@ -186,22 +247,30 @@ async def approve_message_route(request: Request):
     if err:
         return err
     message_id = request.path_params["message_id"]
-    db.approve_message(account_id, message_id, data.review_seconds, data.draft_reply)
-    return JSONResponse(db.get_message(account_id, message_id))
+    repos.messages.approve_message(account_id, message_id, data.review_seconds, data.draft_reply)
+    repos.audit.write_audit(
+        account_id,
+        f"account:{account_id}",
+        "message_approved",
+        "message",
+        int(message_id),
+        {"review_seconds": data.review_seconds},
+    )
+    return JSONResponse(repos.messages.get_message(account_id, message_id))
 
 
 async def list_clients(request: Request):
     account_id = require_auth(request)
     if isinstance(account_id, JSONResponse):
         return account_id
-    return JSONResponse(db.get_clients(account_id))
+    return JSONResponse(repos.clients.get_clients(account_id))
 
 
 async def get_client(request: Request):
     account_id = require_auth(request)
     if isinstance(account_id, JSONResponse):
         return account_id
-    return JSONResponse(db.get_client_summary(account_id, request.path_params["client_id"]))
+    return JSONResponse(repos.clients.get_client_summary(account_id, request.path_params["client_id"]))
 
 
 async def get_churn(request: Request):
@@ -215,20 +284,25 @@ async def get_tasks(request: Request):
     account_id = require_auth(request)
     if isinstance(account_id, JSONResponse):
         return account_id
-    return JSONResponse(db.get_open_tasks(account_id))
+    return JSONResponse(repos.messages.get_open_tasks(account_id))
 
 
 async def get_stats(request: Request):
     account_id = require_auth(request)
     if isinstance(account_id, JSONResponse):
         return account_id
-    return JSONResponse(db.get_stats(account_id))
+    return JSONResponse(repos.messages.get_stats(account_id))
 
 
 async def reset(request: Request):
     account_id = require_auth(request)
     if isinstance(account_id, JSONResponse):
         return account_id
+    if os.environ.get("ADVISORFLOW_ALLOW_RESET", "0") != "1":
+        return db.json_error("Reset is disabled in this environment", 403)
+    account = auth.get_account(account_id)
+    if not account or account["role"] != "owner":
+        return db.json_error("Insufficient permissions", 403)
     db.reset_db()
     return JSONResponse({"ok": True})
 
@@ -237,7 +311,7 @@ async def api_keys_list(request: Request):
     account_id = require_auth(request)
     if isinstance(account_id, JSONResponse):
         return account_id
-    return JSONResponse(db.get_api_keys(account_id))
+    return JSONResponse(repos.api_keys.get_api_keys(account_id))
 
 
 async def api_keys_create(request: Request):
@@ -248,7 +322,15 @@ async def api_keys_create(request: Request):
     data, err = _validate(body, ApiKeyBody)
     if err:
         return err
-    key = db.create_api_key(account_id, data.scopes)
+    key = repos.api_keys.create_api_key(account_id, data.scopes)
+    repos.audit.write_audit(
+        account_id,
+        f"account:{account_id}",
+        "api_key_created",
+        "api_key",
+        None,
+        {"scopes": data.scopes},
+    )
     return JSONResponse({"key": key, "scopes": data.scopes}, status_code=201)
 
 
@@ -257,7 +339,14 @@ async def api_keys_delete(request: Request):
     if isinstance(account_id, JSONResponse):
         return account_id
     key_id = int(request.path_params["key_id"])
-    db.delete_api_key(account_id, key_id)
+    repos.api_keys.delete_api_key(account_id, key_id)
+    repos.audit.write_audit(
+        account_id,
+        f"account:{account_id}",
+        "api_key_deleted",
+        "api_key",
+        key_id,
+    )
     return JSONResponse({"ok": True})
 
 
@@ -269,23 +358,10 @@ def _resolve_whatsapp_account() -> int | None:
     """
     email = os.environ.get("WHATSAPP_ACCOUNT_EMAIL", "")
     if email:
-        conn = db.connect()
-        try:
-            cur = conn.cursor()
-            row = cur.execute(
-                "SELECT id FROM accounts WHERE email = ?", (email.lower(),)
-            ).fetchone()
-            if row:
-                return row["id"]
-        finally:
-            conn.close()
-    conn = db.connect()
-    try:
-        cur = conn.cursor()
-        row = cur.execute("SELECT id FROM accounts ORDER BY id LIMIT 1").fetchone()
-        return row["id"] if row else None
-    finally:
-        conn.close()
+        row = repos.accounts.get_account_by_email(email)
+        if row:
+            return row["id"]
+    return repos.accounts.get_any_account_id()
 
 
 async def whatsapp_verify(request: Request):
@@ -335,10 +411,10 @@ async def whatsapp_inbound(request: Request):
                 if not sender or not text:
                     continue
                 client_id = _find_or_create_client(account_id, sender)
-                db.log_interaction(
+                repos.messages.log_interaction(
                     account_id, client_id, "whatsapp", f"Inbound: {text}"
                 )
-                db.create_message(
+                repos.messages.create_message(
                     account_id,
                     "whatsapp",
                     sender,
@@ -351,29 +427,25 @@ async def whatsapp_inbound(request: Request):
                     None,
                     0,
                 )
+    repos.audit.write_audit(
+        account_id,
+        "whatsapp_webhook",
+        "webhook_received",
+        "webhook",
+        None,
+        {"processed": True},
+    )
     return JSONResponse({"ok": True}, status_code=200)
 
 
 def _find_or_create_client(account_id: int, phone: str) -> int:
-    conn = db.connect()
-    try:
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT id FROM clients WHERE account_id = ? AND phone = ?",
-            (account_id, phone),
-        ).fetchone()
-        if row:
-            return row["id"]
-        now = datetime.utcnow().isoformat()
-        cur.execute(
-            "INSERT INTO clients (account_id, name, email, phone, city, risk_profile, joined_on) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (account_id, f"WhatsApp {phone}", None, phone, None, None, now),
-        )
-        conn.commit()
-        return cur.lastrowid
-    finally:
-        conn.close()
+    row = repos.clients.get_client_by_phone(account_id, phone)
+    if row:
+        return row["id"]
+    now = datetime.now(UTC).replace(tzinfo=None).isoformat()
+    return repos.clients.create_client(
+        account_id, f"WhatsApp {phone}", None, phone, None, None, now
+    )
 
 
 routes = [
@@ -398,4 +470,7 @@ routes = [
 ]
 
 db.init_db()
-app = Starlette(routes=routes, middleware=[Middleware(RateLimitMiddleware)])
+app = Starlette(
+    routes=routes,
+    middleware=[Middleware(RateLimitMiddleware), Middleware(CSRFMiddleware)],
+)

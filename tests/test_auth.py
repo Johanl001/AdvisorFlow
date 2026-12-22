@@ -1,4 +1,4 @@
-from app import auth, db
+from app import auth, repos
 
 
 def test_register_and_login(client):
@@ -122,8 +122,7 @@ def test_api_key_create_verify_delete(client):
     assert len(resp.json()) == 1
 
     # Verify the key directly
-    from app import db
-    account_id = db.verify_api_key(key)
+    account_id = repos.api_keys.verify_api_key(key)
     assert account_id is not None
 
     # Delete the key
