@@ -18,7 +18,8 @@ def get_account_by_email(email: str):
     try:
         cur = conn.cursor()
         row = cur.execute(
-            "SELECT id, name, email, role FROM accounts WHERE email = ?", (email.lower(),)
+            "SELECT id, name, email, password_hash, role FROM accounts WHERE email = ?",
+            (email.lower(),),
         ).fetchone()
         return dict(row) if row else None
     finally:
