@@ -20,6 +20,17 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from app import agent, auth, churn, db, rate_limit, repos
+from app.observability import (
+    APP_VERSION,
+    ObservabilityMiddleware,
+    get_logger,
+    metrics,
+    setup_logging,
+)
+
+setup_logging()
+logger = get_logger("advisorflow")
+logger.info("advisorflow starting", extra={"version": APP_VERSION})
 
 
 def _validate(body: dict, model: type[BaseModel]):
@@ -146,9 +157,33 @@ async def health(request: Request):
         {
             "status": overall,
             "database": db_status,
+            "version": APP_VERSION,
             "openrouter_configured": bool(os.environ.get("OPENROUTER_API_KEY")),
         }
     )
+
+
+async def version(request: Request):
+    """Service version identification endpoint."""
+    return JSONResponse({"version": APP_VERSION})
+
+
+async def metrics_endpoint(request: Request):
+    """Simple text-format request latency metrics for monitoring scrapers."""
+    data = metrics.snapshot()
+    lines: list[str] = []
+    for key, value in data.items():
+        method, path = key.split(" ", 1)
+        total_ms = value["avg_latency_ms"] * value["requests"]
+        lines.append(
+            f'advisorflow_requests_total{{method="{method}",path="{path}"}} '
+            f"{value['requests']}"
+        )
+        lines.append(
+            f'advisorflow_request_duration_ms_sum{{method="{method}",path="{path}"}} '
+            f"{total_ms}"
+        )
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain")
 
 
 async def login(request: Request):
@@ -476,6 +511,8 @@ def _find_or_create_client(account_id: int, phone: str) -> int:
 routes = [
     Route("/", index, methods=["GET"]),
     Route("/health", health, methods=["GET"]),
+    Route("/version", version, methods=["GET"]),
+    Route("/metrics", metrics_endpoint, methods=["GET"]),
     Route("/api/auth/login", login, methods=["GET", "POST"]),
     Route("/api/auth/logout", logout, methods=["POST"]),
     Route("/api/auth/register", register, methods=["POST"]),
@@ -498,5 +535,9 @@ routes = [
 db.init_db()
 app = Starlette(
     routes=routes,
-    middleware=[Middleware(RateLimitMiddleware), Middleware(CSRFMiddleware)],
+    middleware=[
+        Middleware(ObservabilityMiddleware),
+        Middleware(RateLimitMiddleware),
+        Middleware(CSRFMiddleware),
+    ],
 )
