@@ -1,6 +1,11 @@
 from app import auth, repos
 
 
+def _csrf_headers(client):
+    token = client.cookies.get("csrf_token")
+    return {"X-CSRF-Token": token} if token else {}
+
+
 def test_register_and_login(client):
     # Register a new account
     resp = client.post("/api/auth/register", json={
@@ -51,7 +56,7 @@ def test_logout(client):
         "email": "owner@test.local",
         "password": "securepassword123",
     })
-    resp = client.post("/api/auth/logout")
+    resp = client.post("/api/auth/logout", headers=_csrf_headers(client))
     assert resp.status_code == 200
     # Session cookie should be cleared
     assert "session" not in resp.cookies
@@ -77,7 +82,7 @@ def test_account_scoping(client):
         "channel": "whatsapp",
         "sender": "Client A",
         "text": "Message from account A",
-    })
+    }, headers=_csrf_headers(client))
     msgs_a = client.get("/api/messages").json()
     assert len(msgs_a) == 1
     assert msgs_a[0]["sender"] == "Client A"
@@ -111,7 +116,9 @@ def test_api_key_create_verify_delete(client):
     client.post("/api/auth/login", json={"email": "key@test.local", "password": "pass1234"})
 
     # Create API key
-    resp = client.post("/api/api-keys", json={"scopes": "messages:read"})
+    resp = client.post(
+        "/api/api-keys", json={"scopes": "messages:read"}, headers=_csrf_headers(client)
+    )
     assert resp.status_code == 201, resp.text
     key = resp.json()["key"]
     assert key
@@ -129,7 +136,7 @@ def test_api_key_create_verify_delete(client):
     key_id = resp.json()  # not returned; fetch again
     resp = client.get("/api/api-keys")
     key_id = resp.json()[0]["id"]
-    resp = client.delete(f"/api/api-keys/{key_id}")
+    resp = client.delete(f"/api/api-keys/{key_id}", headers=_csrf_headers(client))
     assert resp.status_code == 200
 
     resp = client.get("/api/api-keys")
