@@ -7,8 +7,10 @@
 <style>
   * { box-sizing: border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f5f7fa; color: #1a1a1a; }
-  header { background: #0f3d5c; color: #fff; padding: 16px 24px; font-size: 1.25rem; font-weight: 600; }
+  header { background: #0f3d5c; color: #fff; padding: 16px 24px; font-size: 1.25rem; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
   header span { font-weight: 400; font-size: 0.85rem; opacity: 0.9; }
+  .auth-btn { background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.3); padding: 8px 16px; border-radius: 6px; font-size: 0.9rem; cursor: pointer; }
+  .auth-btn:hover { background: rgba(255,255,255,0.3); }
   .tabs { display: flex; border-bottom: 1px solid #cbd5e0; background: #fff; }
   .tab { padding: 14px 24px; cursor: pointer; border-bottom: 3px solid transparent; font-weight: 600; color: #64748b; }
   .tab.active { color: #0f3d5c; border-bottom-color: #0f3d5c; }
@@ -56,10 +58,37 @@
   .formula { margin-top: 14px; font-size: 0.85rem; color: #475569; background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px dashed #cbd5e0; }
   #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #0f3d5c; color: #fff; padding: 10px 16px; border-radius: 6px; display: none; }
   .client-detail { margin-top: 16px; }
+  .error-msg { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-size: 0.9rem; }
+  .login-panel { max-width: 400px; margin: 60px auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 32px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+  .login-panel h2 { margin-top: 0; text-align: center; }
+  .login-panel .card { margin-bottom: 0; padding: 24px; }
 </style>
 </head>
 <body>
-<header>AdvisorFlow <span>AI assistant for mutual fund distributors</span></header>
+<header>
+  <div>AdvisorFlow <span>AI assistant for mutual fund distributors</span></div>
+  <div>
+    <span id="userDisplay" class="muted" style="margin-right: 12px;"></span>
+    <button id="btnLogout" class="auth-btn" style="display:none">Logout</button>
+    <button id="btnLogin" class="auth-btn">Login</button>
+  </div>
+</header>
+
+<!-- Login panel (shown when not authenticated) -->
+<div class="panel" id="panel-login">
+  <div class="login-panel">
+    <h2>Login</h2>
+    <div id="loginError" class="error-msg hidden"></div>
+    <div class="card">
+      <label>Email</label>
+      <input id="loginEmail" type="email" placeholder="owner@demo.local">
+      <label>Password</label>
+      <input id="loginPassword" type="password" placeholder="demopassword123">
+      <button onclick="doLogin()">Sign in</button>
+      <p class="muted" style="margin-top:8px">Demo account: owner@demo.local / demopassword123</p>
+    </div>
+  </div>
+</div>
 
 <div class="tabs">
   <div class="tab active" onclick="openTab('inbox', this)">Inbox</div>
@@ -126,6 +155,7 @@
 const API = "";
 let approveStart = null;
 let pendingMessageId = null;
+let isAuthenticated = false;
 
 function getCookie(name) {
   const v = document.cookie.match("(^|; )" + name + "=([^;]*)(;|$)");
@@ -135,7 +165,85 @@ function getCsrfToken() {
   return getCookie("csrf_token") || "";
 }
 
+function setAuthState(authenticated, email) {
+  isAuthenticated = authenticated;
+  document.getElementById("btnLogin").style.display = authenticated ? "none" : "inline-block";
+  document.getElementById("btnLogout").style.display = authenticated ? "inline-block" : "none";
+  document.getElementById("userDisplay").textContent = authenticated ? email : "";
+  document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  if (authenticated) {
+    document.getElementById("panel-inbox").classList.add("active");
+    document.querySelector(".tab").classList.add("active");
+    loadMessages();
+  } else {
+    document.getElementById("panel-login").classList.add("active");
+  }
+}
+
+async function doLogin() {
+  const email = document.getElementById("loginEmail").value;
+  const password = document.getElementById("loginPassword").value;
+  const errEl = document.getElementById("loginError");
+  errEl.classList.add("hidden");
+  try {
+    const res = await fetch(API + "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      errEl.textContent = data.error || "Login failed";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    setAuthState(true, email);
+    showToast("Logged in");
+  } catch (e) {
+    errEl.textContent = "Network error: " + e.message;
+    errEl.classList.remove("hidden");
+  }
+}
+
+async function doLogout() {
+  try {
+    await fetch(API + "/api/auth/logout", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrfToken() },
+    });
+  } catch (e) {
+    // ignore logout errors
+  }
+  setAuthState(false);
+  showToast("Logged out");
+}
+
+document.getElementById("btnLogin").addEventListener("click", () => {
+  document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+  document.getElementById("panel-login").classList.add("active");
+});
+document.getElementById("btnLogout").addEventListener("click", doLogout);
+
+// Check for existing session on load
+async function checkSession() {
+  try {
+    const res = await fetch(API + "/api/messages", { method: "GET" });
+    if (res.ok) {
+      setAuthState(true, getCookie("session") ? "user" : "");
+    } else {
+      setAuthState(false);
+    }
+  } catch (e) {
+    setAuthState(false);
+  }
+}
+
 function openTab(name, el) {
+  if (!isAuthenticated) {
+    setAuthState(false);
+    return;
+  }
   document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
   document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
   document.getElementById("panel-" + name).classList.add("active");
@@ -151,7 +259,28 @@ function fillSample(text, channel, sender) {
   document.getElementById("sender").value = sender;
 }
 
+async function apiFetch(path, options = {}) {
+  const res = await fetch(API + path, {
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": getCsrfToken(),
+      ...options.headers,
+    },
+    ...options,
+  });
+  if (res.status === 401) {
+    setAuthState(false);
+    throw new Error("Session expired. Please log in again.");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: "Request failed" }));
+    throw new Error(err.error || "Request failed");
+  }
+  return res.json();
+}
+
 async function sendMessage() {
+  if (!isAuthenticated) { setAuthState(false); return; }
   const ch = document.getElementById("ch").value;
   const sender = document.getElementById("sender").value;
   const text = document.getElementById("text").value;
@@ -160,22 +289,17 @@ async function sendMessage() {
   btn.disabled = true;
   btn.textContent = "Processing...";
   try {
-    const res = await fetch(API + "/api/messages", {
+    const msg = await apiFetch("/api/messages", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": getCsrfToken(),
-      },
       body: JSON.stringify({ channel: ch, sender, text }),
     });
-    const msg = await res.json();
     showResult(msg);
     approveStart = Date.now();
     pendingMessageId = msg.id;
     loadMessages();
     showToast("Agent processed the message");
   } catch (e) {
-    alert("Error: " + e);
+    alert("Error: " + e.message);
   } finally {
     btn.disabled = false;
     btn.textContent = "Submit to agent";
@@ -185,6 +309,10 @@ async function sendMessage() {
 function showResult(msg) {
   const el = document.getElementById("result");
   el.classList.remove("hidden");
+  if (!msg || msg.error) {
+    el.innerHTML = `<p class="muted">${msg && msg.error ? msg.error : "No result"}</p>`;
+    return;
+  }
   if (msg.status === "needs_clarification") {
     el.innerHTML = `
       <h3>Needs clarification</h3>
@@ -218,117 +346,148 @@ function showResult(msg) {
 }
 
 async function approveMessage(reviewSeconds) {
+  if (!isAuthenticated) { setAuthState(false); return; }
+  if (!pendingMessageId) return;
   const draft = document.getElementById("draftEdit").value;
-  await fetch(API + "/api/messages/" + pendingMessageId + "/approve", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": getCsrfToken(),
-    },
-    body: JSON.stringify({ review_seconds: reviewSeconds, draft_reply: draft }),
-  });
-  showToast("Approved &mdash; not sent");
-  loadMessages();
-  document.getElementById("result").classList.add("hidden");
-  loadStats();
+  try {
+    await apiFetch("/api/messages/" + pendingMessageId + "/approve", {
+      method: "POST",
+      body: JSON.stringify({ review_seconds: reviewSeconds, draft_reply: draft }),
+    });
+    showToast("Approved &mdash; not sent");
+    loadMessages();
+    document.getElementById("result").classList.add("hidden");
+    loadStats();
+  } catch (e) {
+    alert("Error: " + e.message);
+  }
 }
 
 async function loadMessages() {
-  const res = await fetch(API + "/api/messages");
-  const msgs = await res.json();
-  const tbody = document.getElementById("messageList");
-  tbody.innerHTML = "";
-  for (const m of msgs.slice(0, 20)) {
-    const div = document.createElement("div");
-    div.className = "card";
-    div.innerHTML = `
-      <div><b>${m.sender || "&ndash;"}</b> <span class="badge ${m.status || "new"}">${m.status || "new"}</span> ${m.intent || ""}</div>
-      <div class="muted">${(m.text || "").slice(0, 90)}${m.text.length > 90 ? "&hellip;" : ""}</div>
-      ${m.draft_reply ? `<div class="muted"><b>Draft:</b> ${m.draft_reply.slice(0, 100)}</div>` : ""}
-    `;
-    tbody.appendChild(div);
+  if (!isAuthenticated) return;
+  try {
+    const msgs = await apiFetch("/api/messages");
+    const tbody = document.getElementById("messageList");
+    tbody.innerHTML = "";
+    const list = Array.isArray(msgs) ? msgs : [];
+    for (const m of list.slice(0, 20)) {
+      const div = document.createElement("div");
+      div.className = "card";
+      div.innerHTML = `
+        <div><b>${m.sender || "&ndash;"}</b> <span class="badge ${m.status || "new"}">${m.status || "new"}</span> ${m.intent || ""}</div>
+        <div class="muted">${(m.text || "").slice(0, 90)}${m.text.length > 90 ? "&hellip;" : ""}</div>
+        ${m.draft_reply ? `<div class="muted"><b>Draft:</b> ${m.draft_reply.slice(0, 100)}</div>` : ""}
+      `;
+      tbody.appendChild(div);
+    }
+  } catch (e) {
+    document.getElementById("messageList").innerHTML = '<div class="error-msg">' + e.message + '</div>';
   }
 }
 
 async function loadClients() {
-  const res = await fetch(API + "/api/clients");
-  const clients = await res.json();
-  const tbody = document.querySelector("#clientsTable tbody");
-  tbody.innerHTML = "";
-  for (const c of clients) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td>${c.name}</td><td>${c.city}</td><td>${c.risk_profile}</td>
-      <td><span class="badge ${c.label}">${c.label}</span></td>
-    `;
-    tr.onclick = () => showClientDetail(c.id);
-    tbody.appendChild(tr);
+  if (!isAuthenticated) return;
+  try {
+    const clients = await apiFetch("/api/clients");
+    const tbody = document.querySelector("#clientsTable tbody");
+    tbody.innerHTML = "";
+    const list = Array.isArray(clients) ? clients : [];
+    for (const c of list) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${c.name}</td><td>${c.city}</td><td>${c.risk_profile}</td>
+        <td><span class="badge ${c.label}">${c.label}</span></td>
+      `;
+      tr.onclick = () => showClientDetail(c.id);
+      tbody.appendChild(tr);
+    }
+  } catch (e) {
+    document.querySelector("#clientsTable tbody").innerHTML = '<tr><td colspan="4" class="error-msg">' + e.message + '</td></tr>';
   }
 }
 
 async function showClientDetail(clientId) {
-  const res = await fetch(API + "/api/clients/" + clientId);
-  const s = await res.json();
-  const el = document.getElementById("clientDetail");
-  el.innerHTML = `
-    <div class="card">
-      <h3>${s.profile.name}</h3>
-      <div class="kv">
-        <div><b>City</b> ${s.profile.city}</div>
-        <div><b>Risk</b> ${s.profile.risk_profile}</div>
-        <div><b>Joined</b> ${s.profile.joined_on}</div>
+  if (!isAuthenticated) return;
+  try {
+    const s = await apiFetch("/api/clients/" + clientId);
+    const el = document.getElementById("clientDetail");
+    el.innerHTML = `
+      <div class="card">
+        <h3>${s.profile && s.profile.name ? s.profile.name : "Unknown"}</h3>
+        <div class="kv">
+          <div><b>City</b> ${s.profile && s.profile.city ? s.profile.city : "&ndash;"}</div>
+          <div><b>Risk</b> ${s.profile && s.profile.risk_profile ? s.profile.risk_profile : "&ndash;"}</div>
+          <div><b>Joined</b> ${s.profile && s.profile.joined_on ? s.profile.joined_on : "&ndash;"}</div>
+        </div>
+        <h4>Holdings</h4>
+        <ul>${Array.isArray(s.holdings) ? s.holdings.map(h => `<li>${h.fund_name}: ${Number(h.current_value).toLocaleString()}</li>`).join("") : "<li>None</li>"}</ul>
+        <h4>SIPs</h4>
+        <ul>${Array.isArray(s.sips) ? s.sips.map(sip => `<li>${sip.fund_name}: ${sip.amount} &mdash; ${sip.status} (failures: ${sip.failed_count})</li>`).join("") : "<li>None</li>"}</ul>
+        <h4>Last transactions</h4>
+        <ul>${Array.isArray(s.transactions) ? s.transactions.map(t => `<li>${t.type} ${Number(t.amount).toLocaleString()} on ${t.date}</li>`).join("") : "<li>None</li>"}</ul>
+        <h4>Last interactions</h4>
+        <ul>${Array.isArray(s.interactions) ? s.interactions.map(i => `<li>${i.channel}: ${i.summary} (${i.created_at ? i.created_at.slice(0,10) : "&ndash;"})</li>`).join("") : "<li>None</li>"}</ul>
       </div>
-      <h4>Holdings</h4>
-      <ul>${s.holdings.map(h => `<li>${h.fund_name}: ${Number(h.current_value).toLocaleString()}</li>`).join("")}</ul>
-      <h4>SIPs</h4>
-      <ul>${s.sips.map(sip => `<li>${sip.fund_name}: ${sip.amount} &mdash; ${sip.status} (failures: ${sip.failed_count})</li>`).join("")}</ul>
-      <h4>Last transactions</h4>
-      <ul>${s.transactions.map(t => `<li>${t.type} ${Number(t.amount).toLocaleString()} on ${t.date}</li>`).join("")}</ul>
-      <h4>Last interactions</h4>
-      <ul>${s.interactions.map(i => `<li>${i.channel}: ${i.summary} (${i.created_at.slice(0,10)})</li>`).join("")}</ul>
-    </div>
-  `;
+    `;
+  } catch (e) {
+    document.getElementById("clientDetail").innerHTML = '<div class="error-msg">' + e.message + '</div>';
+  }
 }
 
 async function loadChurn() {
-  const res = await fetch(API + "/api/churn");
-  const list = await res.json();
-  const el = document.getElementById("churnList");
-  el.innerHTML = list.map(c => `
-    <div class="card">
-      <div><b>${c.name}</b> <span class="badge ${c.label}">${c.label}</span> <b>Score ${c.score}</b></div>
-      <div class="muted">${c.city} &middot; ${c.risk_profile}</div>
-      ${c.reasons && c.reasons.length ? `<ul class="reasons">${c.reasons.map(r => `<li>${r}</li>`).join("")}</ul>` : "<p class=muted>No risk factors</p>"}
-    </div>
-  `).join("");
+  if (!isAuthenticated) return;
+  try {
+    const list = await apiFetch("/api/churn");
+    const el = document.getElementById("churnList");
+    el.innerHTML = "";
+    const arr = Array.isArray(list) ? list : [];
+    for (const c of arr) {
+      const div = document.createElement("div");
+      div.className = "card";
+      div.innerHTML = `
+        <div><b>${c.name}</b> <span class="badge ${c.label}">${c.label}</span> <b>Score ${c.score}</b></div>
+        <div class="muted">${c.city} &middot; ${c.risk_profile}</div>
+        ${c.reasons && Array.isArray(c.reasons) && c.reasons.length ? `<ul class="reasons">${c.reasons.map(r => `<li>${r}</li>`).join("")}</ul>` : "<p class=muted>No risk factors</p>"}
+      `;
+      el.appendChild(div);
+    }
+  } catch (e) {
+    document.getElementById("churnList").innerHTML = '<div class="error-msg">' + e.message + '</div>';
+  }
 }
 
 async function loadStats() {
-  const res = await fetch(API + "/api/stats");
-  const s = await res.json();
-  document.getElementById("statsGrid").innerHTML = `
-    <div class="stat"><div class="big">${s.messages_processed}</div><div class="lbl">Messages processed</div></div>
-    <div class="stat"><div class="big">${s.average_agent_seconds}s</div><div class="lbl">Avg agent seconds</div></div>
-    <div class="stat"><div class="big">${s.average_review_seconds}s</div><div class="lbl">Avg review seconds</div></div>
-    <div class="stat"><div class="big">${s.total_hours_saved}h</div><div class="lbl">Total hours saved</div></div>
-  `;
-  document.getElementById("formula").innerHTML = `
-    Hours saved per message = baseline minutes (${s.average_baseline_minutes}) &minus; (agent_seconds + review_seconds) / 60.
-    Totals are summed across approved messages. Replace baseline minutes in app/config.py with your own measured times.
-  `;
+  if (!isAuthenticated) return;
+  try {
+    const s = await apiFetch("/api/stats");
+    document.getElementById("statsGrid").innerHTML = `
+      <div class="stat"><div class="big">${s.messages_processed || 0}</div><div class="lbl">Messages processed</div></div>
+      <div class="stat"><div class="big">${s.average_agent_seconds || 0}s</div><div class="lbl">Avg agent seconds</div></div>
+      <div class="stat"><div class="big">${s.average_review_seconds || 0}s</div><div class="lbl">Avg review seconds</div></div>
+      <div class="stat"><div class="big">${s.total_hours_saved || 0}h</div><div class="lbl">Total hours saved</div></div>
+    `;
+    document.getElementById("formula").innerHTML = `
+      Hours saved per message = baseline minutes (${s.average_baseline_minutes || 13}) &minus; (agent_seconds + review_seconds) / 60.
+      Totals are summed across approved messages. Replace baseline minutes in app/config.py with your own measured times.
+    `;
+  } catch (e) {
+    document.getElementById("statsGrid").innerHTML = '<div class="error-msg">' + e.message + '</div>';
+  }
 }
 
 async function resetDemo() {
+  if (!isAuthenticated) { setAuthState(false); return; }
   if (!confirm("Reset all demo data?")) return;
-  await fetch(API + "/api/reset", {
-    method: "POST",
-    headers: { "X-CSRF-Token": getCsrfToken() },
-  });
-  loadMessages();
-  loadClients();
-  loadChurn();
-  loadStats();
-  showToast("Demo data reset");
+  try {
+    await apiFetch("/api/reset", { method: "POST" });
+    loadMessages();
+    loadClients();
+    loadChurn();
+    loadStats();
+    showToast("Demo data reset");
+  } catch (e) {
+    alert("Error: " + e.message);
+  }
 }
 
 function showToast(msg) {
@@ -338,7 +497,7 @@ function showToast(msg) {
   setTimeout(() => { t.style.display = "none"; }, 2000);
 }
 
-loadMessages();
+checkSession();
 </script>
 </body>
 </html>

@@ -422,6 +422,21 @@ Open `http://localhost:8000`.
 4. Review and edit the draft, then click **Approve**
 5. Visit **Clients**, **Churn risk**, and **Hours saved** tabs for dashboards
 
+### Live test results (from local run)
+
+| Check | Result |
+|-------|--------|
+| Login (demo account) | 200 OK |
+| Submit message to agent | 200 OK (~3–26s depending on model) |
+| Agent intent classification | Returns intent + urgency + summary + draft |
+| Approve draft reply | 200 OK |
+| Clients tab | 200 OK |
+| Churn risk tab | 200 OK |
+| Hours saved tab | 200 OK |
+| Message list refresh | 200 OK |
+
+**Problem it solves:** Mutual fund distributors spend 13+ minutes manually per client message (find client, log interaction, create task, draft reply). AdvisorFlow reduces that to agent processing time (~seconds) plus advisor review time (~under a minute), with human approval before anything reaches the client.
+
 ---
 
 ## Configuration
@@ -483,7 +498,34 @@ The eval script runs the agent over 15 synthetic cases in `eval/cases.json` and 
 
 ## Deployment
 
-See `docs/DEPLOYMENT.md` for the planned deployment approach. Free-tier deployment is a constraint — verify provider quotas before deploying to production.
+AdvisorFlow is a single-process FastAPI app backed by SQLite. See `docs/DEPLOYMENT.md` for the full guide. Quick steps:
+
+### Before deploying
+
+- [ ] Test locally: login → submit message → approve → check all tabs return 200
+- [ ] Set `SESSION_SECRET` (strong random string, not the default)
+- [ ] Set `ENCRYPTION_KEY` (base64-encoded 32-byte key)
+- [ ] Set `OPENROUTER_API_KEY` (your OpenRouter key)
+- [ ] Set `APP_ENV=production` for secure session cookies
+- [ ] Verify `python -m py_compile app/*.py app/repos/*.py` passes
+- [ ] Never commit `.env` — it is gitignored
+
+### Simple deploy options
+
+| Provider | Best for | Notes |
+|----------|----------|-------|
+| Oracle Cloud Always Free VM | Recommended | Full control, persistent disk for SQLite, run uvicorn behind nginx |
+| PythonAnywhere | Simplest free tier | No credit card needed |
+| Render | Demo only | Disk is ephemeral — SQLite data won't persist |
+
+**Quick start (Oracle Cloud VM):**
+1. Provision Ubuntu VM, install Python 3.11 + pip
+2. Clone repo, `pip install -r requirements.txt`
+3. Copy `.env.example` to `.env`, fill in secrets
+4. Run: `uvicorn app.main:app --host 127.0.0.1 --port 8000`
+5. Put nginx in front with TLS (Certbot), proxy to 127.0.0.1:8000
+6. Verify: `curl https://yourdomain/health` → `{"status":"ok"}`
+
 
 ---
 
